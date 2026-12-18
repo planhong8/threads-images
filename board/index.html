@@ -470,7 +470,7 @@ function loadMarket(raw, filters){
     const items0 = s.items || [], total = s.total === undefined ? items0.length : s.total;
     const items = items0.filter(i => (i.price || 0) >= f.min_price && !(f.exclude || []).some(w => w && (i.name || "").includes(w))).slice(0, 8);
     out.sources.push({key: s.key, label: s.label, total, error: s.error || null, link_error: s.short_link_error || null,
-      items: items.map(i => ({rank: i.rank, keyword: i.keyword || cleanKeyword(i.name), name: i.name, price: i.price, rocket: !!i.rocket, short: i.short, thumb: i.image || null}))});
+      items: items.map(i => ({rank: i.rank, keyword: i.keyword || cleanKeyword(i.name), name: i.name, price: i.price, rocket: !!i.rocket, short: i.short, id: i.id || null, thumb: i.image || null}))});
   });
   return out;
 }
@@ -1374,7 +1374,10 @@ function renderMarket(){
         r.appendChild(el("div","rk",String(i.rank||n+1)));
         if(i.thumb){ const im = el("img","pic"); im.src = i.thumb; im.alt = ""; r.appendChild(im); } else r.appendChild(el("div","pic"));
         const d = el("div");
-        d.appendChild(el("div","nm",i.keyword||i.name||"(이름 없음)"));
+        const nm = el("div","nm");
+        if(i.id && /^\d+$/.test(String(i.id))){ const a = el("a","",(i.keyword||i.name||"(이름 없음)")+" ↗"); a.href = "https://www.coupang.com/vp/products/"+i.id; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = "쿠팡 상세페이지 열기 (새 탭)"; a.style.cssText = "color:inherit;text-decoration:underline;text-decoration-color:#bbb"; nm.appendChild(a); }
+        else nm.textContent = i.keyword||i.name||"(이름 없음)";
+        d.appendChild(nm);
         d.appendChild(el("div","pr",(i.price!=null?Number(i.price).toLocaleString()+"원":"")+(i.rocket?" · 로켓배송":"")));
         r.appendChild(d);
         const pk = pickKey(i), on = !!state.picks[pk];
