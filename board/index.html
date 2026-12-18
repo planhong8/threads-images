@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>쓰레드 글 보드</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--line:#e3e3df;--ink:#1d1d1b;--sub:#6b6b66;--pri:#1f6f5c;--bad:#c0392b;--warn:#b7791f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Malgun Gothic",sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:6px 0 2px}
+.sub{color:var(--sub);font-size:13px}
+.tabs{display:flex;gap:6px;margin:14px 0}
+.tab{flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:10px;font-size:14px;cursor:pointer}
+.tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.badge{font-size:12px;padding:2px 8px;border-radius:99px;background:#eee}
+.s-draft{background:#fff3cd}.s-approved{background:#d6ecff}.s-posted{background:#d9f2e3}.s-failed{background:#f9d6d2}
+.text{white-space:pre-wrap;margin:8px 0}
+.reply{border-left:3px solid var(--line);padding:4px 10px;margin:8px 0;font-size:13px;color:var(--sub);white-space:pre-wrap;word-break:break-all}
+button{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:#fff;cursor:pointer}
+button.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+button.warn{color:var(--bad)}
+button:disabled{opacity:.45;cursor:default}
+textarea,input[type=text],input[type=datetime-local],select{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+textarea{min-height:110px}
+.lab{font-size:13px;color:var(--sub);margin:10px 0 3px}
+.count{font-size:12px;color:var(--sub)}.count.bad{color:var(--bad)}
+.media{display:flex;gap:6px;overflow-x:auto;margin:8px 0}
+.media img,.media video{height:110px;border-radius:8px;border:1px solid var(--line)}
+.msg{position:sticky;top:0;z-index:5;padding:9px 12px;border-radius:10px;margin:8px 0;background:#fff;border:1px solid var(--line)}
+.msg.ok{border-color:#9ed3b5}.msg.err{border-color:#e6a39b;color:var(--bad)}
+.hide{display:none}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>쓰레드 글 보드</h1>
+  <div class="sub" id="top"></div>
+  <div id="msg"></div>
+  <div id="setup" class="card hide"></div>
+  <div id="app" class="hide">
+    <div class="tabs">
+      <button class="tab on" data-t="coupang">쿠팡글</button>
+      <button class="tab" data-t="life">일상글</button>
+      <button class="tab" data-t="stats">성과</button>
+      <button class="tab" data-t="research">리서치</button>
+    </div>
+    <div id="view"></div>
+  </div>
+</div>
+<script>
+"use strict";
+const BOT = "planhong8/threads-bot", IMG = "planhong8/threads-images";
+const RAW = "https://raw.githubusercontent.com/"+IMG+"/main/";
+const DISC = "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.";
+const SLOT = {life:"08:00", coupang:"20:00"};
+const $ = (s) => document.querySelector(s);
+const el = (t,c,x) => { const e = document.createElement(t); if(c) e.className = c; if(x!==undefined) e.textContent = x; return e; };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let token = localStorage.getItem("gh_token") || "";
+let posts = [], tab = "coupang", editing = null, composing = null, busy = false;
+let extra = {insights:null, research:null, trends:null};
+
+function say(text, kind){ const m = $("#msg"); m.textContent = ""; if(!text) return; const d = el("div","msg "+(kind||""),text); m.appendChild(d); if(kind==="ok") setTimeout(() => { if(d.parentNode) d.remove(); }, 6000); }
+
+// ---------- GitHub API ----------
+async function gh(path, opt){
+  opt = opt || {};
+  const r = await fetch("https://api.github.com"+path, {method:opt.method||"GET", headers:Object.assign({"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"}, opt.body?{"Content-Type":"application/json"}:{}), body:opt.body?JSON.stringify(opt.body):undefined, cache:"no-store"});
+  if(r.status===401) throw new Error("열쇠(토큰)가 올바르지 않거나 만료됐어요. 아래에서 다시 넣어 주세요.");
+  if(r.status===204) return {};
+  let j = {}; try { j = await r.json(); } catch(e){}
+  if(!r.ok){ const err = new Error(j.message || ("HTTP "+r.status)); err.status = r.status; throw err; }
+  return j;
+}
+const u8 = (b64) => Uint8Array.from(atob(b64.replace(/\s/g,"")), c => c.charCodeAt(0));
+const dec = (b64) => new TextDecoder().decode(u8(b64));
+function toB64(bytes){ let s = ""; const CH = 0x8000; for(let i=0;i<bytes.length;i+=CH) s += String.fromCharCode.apply(null, bytes.subarray(i,i+CH)); return btoa(s); }
+const enc = (str) => toB64(new TextEncoder().encode(str));
+async function readJSON(repo, path){ const f = await gh("/repos/"+repo+"/contents/"+path+"?ref=main"); let content = f.content; if(!content && f.download_url){ content = null; } return {sha:f.sha, data:JSON.parse(dec(f.content))}; }
+
+async function loadQueue(){ const f = await readJSON(BOT, "queue/posts.json"); posts = f.data; return f; }
+// 항상 최신 파일을 읽어서, 내가 바꾼 부분만 얹은 뒤 저장한다 (다른 변경을 덮어쓰지 않는다)
+async function mutate(fn, message){
+  for(let i=0;i<3;i++){
+    const f = await readJSON(BOT, "queue/posts.json");
+    const copy = JSON.parse(JSON.stringify(f.data));
+    const note = fn(copy);
+    if(note === false) return false;
+    try{
+      await gh("/repos/"+BOT+"/contents/queue/posts.json", {method:"PUT", body:{message:message, content:enc(JSON.stringify(copy,null,2)+"\n"), sha:f.sha, branch:"main"}});
+      posts = copy; return true;
+    }catch(e){ if(e.status===409 || e.status===422){ await sleep(600); continue; } throw e; }
+  }
+  throw new Error("다른 변경과 겹쳐서 저장하지 못했어요. 새로고침 후 다시 해 주세요.");
+}
+
+// ---------- 규칙 ----------
+const byId = (id) => posts.find(p => p.id===id);
+function imagesOf(p){ return p.images && p.images.length ? p.images : (p.image ? [p.image] : []); }
+const isVid = (u) => /\.(mp4|mov)$/i.test(u);
+function commentOf(p){
+  const ex = (p.extra||"").trim();
+  if(p.type==="coupang") return DISC+"\n"+(p.link||"").trim()+(ex ? "\n\n"+ex : "");
+  return ex || p.comment || "";
+}
+function problem(p){
+  if(!p.text || !p.text.trim()) return "본문이 비어 있어요";
+  if(p.text.length>500) return "본문이 500자를 넘어요 ("+p.text.length+"자)";
+  if(p.type==="coupang" && !(p.link||"").trim().startsWith("https://link.coupang.com/")) return "쿠팡 링크(https://link.coupang.com/...)를 넣어 주세요";
+  if(commentOf(p).length>500) return "댓글이 500자를 넘어요";
+  if(imagesOf(p).some(u => !u.startsWith(RAW))) return "사진/영상 주소가 이 보드의 저장소 것이 아니에요";
+  return null;
+}
+const pad = (n) => String(n).padStart(2,"0");
+function kstParts(d){ const k = new Date(d.getTime()+9*3600e3); return {y:k.getUTCFullYear(), m:k.getUTCMonth()+1, d:k.getUTCDate(), hh:k.getUTCHours(), mm:k.getUTCMinutes()}; }
+const kstDay = (iso) => { const x = kstParts(new Date(iso)); return x.y+"-"+pad(x.m)+"-"+pad(x.d); };
+function slotISO(dayStr, hhmm, jitterMin){ const [h,m] = hhmm.split(":").map(Number); const t = new Date(dayStr+"T"+pad(h)+":"+pad(m)+":00+09:00"); t.setMinutes(t.getMinutes()+jitterMin); t.setSeconds(Math.floor(Math.random()*60)); return t; }
+function toIso(d){ const x = kstParts(d); const s = d.getSeconds(); return x.y+"-"+pad(x.m)+"-"+pad(x.d)+"T"+pad(x.hh)+":"+pad(x.mm)+":"+pad(new Date(d.getTime()+9*3600e3).getUTCSeconds())+"+09:00"; }
+function nextFree(type, ignoreId){
+  const taken = new Set(posts.filter(p => p.type===type && p.id!==ignoreId && p.scheduled_at && (p.status==="approved"||p.status==="posted")).map(p => kstDay(p.scheduled_at)));
+  const now = new Date();
+  for(let i=0;i<400;i++){
+    const dt = new Date(now.getTime()+i*86400e3), x = kstParts(dt), day = x.y+"-"+pad(x.m)+"-"+pad(x.d);
+    if(taken.has(day)) continue;
+    const jit = Math.floor(Math.random()*121)-40;
+    const s = slotISO(day, SLOT[type], jit);
+    if(s.getTime() > now.getTime()+15*60e3) return s;
+  }
+  return new Date(now.getTime()+86400e3);
+}
+const fmt = (iso) => { if(!iso) return "시간 미정"; const x = kstParts(new Date(iso)); return x.m+"/"+x.d+" "+pad(x.hh)+":"+pad(x.mm); };
+const inputVal = (iso) => { const x = kstParts(new Date(iso)); return x.y+"-"+pad(x.m)+"-"+pad(x.d)+"T"+pad(x.hh)+":"+pad(x.mm); };
+const fromInput = (v) => new Date(v+":00+09:00");
+
+// ---------- 화면 ----------
+function render(){
+  $("#top").textContent = "저장소의 실제 상태를 바로 읽고 바로 저장해요 · 불러온 시각 "+new Date().toLocaleTimeString("ko-KR");
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.t===tab));
+  const v = $("#view"); v.textContent = "";
+  if(tab==="stats") return renderStats(v);
+  if(tab==="research") return renderResearch(v);
+  const top = el("div","row"); top.style.margin = "0 0 6px";
+  const nb = el("button","pri","✏️ 새 "+(tab==="coupang"?"쿠팡글":"일상글")+" 쓰기"); nb.onclick = () => { composing = {type:tab, text:"", link:"", extra:"", topic:""}; editing = null; render(); };
+  const rb = el("button","","🔄 불러오기"); rb.onclick = () => reload();
+  top.appendChild(nb); top.appendChild(rb); v.appendChild(top);
+  if(composing && composing.type===tab) v.appendChild(editor(composing, true));
+  const list = posts.filter(p => p.type===tab);
+  const order = {draft:0, approved:1, failed:2, posted:3};
+  list.sort((a,b) => (order[a.status]-order[b.status]) || (a.status==="posted" ? (b.scheduled_at||"").localeCompare(a.scheduled_at||"") : (a.scheduled_at||"9").localeCompare(b.scheduled_at||"9")));
+  if(!list.length) v.appendChild(el("div","sub","글이 없어요."));
+  list.forEach(p => v.appendChild(editing===p.id ? editor(p,false) : card(p)));
+}
+
+function media(p){
+  const imgs = imagesOf(p); if(!imgs.length) return null;
+  const w = el("div","media");
+  imgs.forEach(u => { if(isVid(u)){ const x = el("video"); x.src = u; x.controls = true; x.preload = "metadata"; x.playsInline = true; w.appendChild(x); } else { const i = el("img"); i.src = u; i.loading = "lazy"; w.appendChild(i); } });
+  return w;
+}
+function card(p){
+  const c = el("div","card");
+  const h = el("div","row");
+  h.appendChild(el("span","badge s-"+p.status, {draft:"임시저장",approved:"승인됨(예약)",posted:"게시됨",failed:"실패"}[p.status]||p.status));
+  h.appendChild(el("span","sub", p.status==="posted" ? "게시 "+fmt(p.scheduled_at) : "예약 "+fmt(p.scheduled_at)));
+  if(p.topic) h.appendChild(el("span","sub","· "+p.topic));
+  c.appendChild(h);
+  c.appendChild(el("div","text",p.text));
+  const m = media(p); if(m) c.appendChild(m);
+  const cm = commentOf(p); if(cm){ const r = el("div","reply","↳ 댓글\n"+cm); c.appendChild(r); }
+  const pr = problem(p);
+  if(p.status==="failed") c.appendChild(el("div","count bad","실패: "+(p.error||"알 수 없음")));
+  else if(p.status!=="posted" && pr) c.appendChild(el("div","count bad","⚠ "+pr));
+  const b = el("div","row"); b.style.marginTop = "8px";
+  if(p.status==="draft" || p.status==="approved"){
+    const e = el("button","","✏️ 수정"); e.onclick = () => { editing = p.id; composing = null; render(); }; b.appendChild(e);
+  }
+  if(p.status==="draft"){
+    const a = el("button","pri","✅ 승인(예약)"); a.disabled = !!pr || busy; a.onclick = () => approve(p.id); b.appendChild(a);
+    const d = el("button","warn","삭제"); d.onclick = () => del(p.id); b.appendChild(d);
+  }
+  if(p.status==="approved"){
+    const n = el("button","pri","🚀 지금 올리기"); n.disabled = !!pr || busy; n.onclick = () => postNow(p.id); b.appendChild(n);
+    const u = el("button","","승인 취소"); u.onclick = () => unapprove(p.id); b.appendChild(u);
+  }
+  if(p.status==="failed"){ const r = el("button","","다시 시도(임시저장으로)"); r.onclick = () => unapprove(p.id, true); b.appendChild(r); }
+  c.appendChild(b);
+  return c;
+}
+
+function editor(p, isNew){
+  const c = el("div","card");
+  c.appendChild(el("div","sub", isNew ? "새 글" : "글 수정"));
+  c.appendChild(el("div","lab","본문 (120자 이하 권장, 최대 500자)"));
+  const ta = el("textarea"); ta.value = p.text||""; c.appendChild(ta);
+  const cnt = el("div","count"); c.appendChild(cnt);
+  let linkIn = null;
+  if(p.type==="coupang"){
+    c.appendChild(el("div","lab","쿠팡 파트너스 링크 (댓글에 자동으로 달려요. 맨 위에 파트너스 문구가 붙어요)"));
+    linkIn = el("input"); linkIn.type = "text"; linkIn.value = p.link||""; linkIn.placeholder = "https://link.coupang.com/a/..."; c.appendChild(linkIn);
+  }
+  c.appendChild(el("div","lab", p.type==="coupang" ? "추가 댓글 (선택, 링크 아래에 붙어요)" : "댓글 (일상글은 필요할 때만 쓰세요)"));
+  const ex = el("textarea"); ex.style.minHeight = "60px"; ex.value = p.extra||""; c.appendChild(ex);
+  const ccnt = el("div","count"); c.appendChild(ccnt);
+  c.appendChild(el("div","lab","메모(목록에 보이는 이름, 선택)"));
+  const tp = el("input"); tp.type = "text"; tp.value = p.topic||""; c.appendChild(tp);
+  // 사진/영상
+  let files = (imagesOf(p)).slice(); const pending = [];
+  const mbox = el("div"); c.appendChild(el("div","lab","사진·영상 (사진은 자동으로 줄여서 올려요. 영상은 mp4/mov, 약 50MB까지)"));
+  c.appendChild(mbox);
+  const paint = () => { mbox.textContent = ""; const w = el("div","media");
+    files.forEach((u,i) => { const box = el("div"); if(isVid(u)){ const x = el("video"); x.src = u; x.controls = true; x.preload="metadata"; x.playsInline = true; box.appendChild(x);} else { const im = el("img"); im.src = u; box.appendChild(im);} const rm = el("button","warn","✕"); rm.onclick = () => { files.splice(i,1); paint(); }; box.appendChild(rm); w.appendChild(box); });
+    pending.forEach((f,i) => { const box = el("div"); const im = f.type.startsWith("video") ? el("div","count","🎬 "+f.name+" (저장 시 올라가요)") : (() => { const x = el("img"); x.src = URL.createObjectURL(f); return x; })(); box.appendChild(im); const rm = el("button","warn","✕"); rm.onclick = () => { pending.splice(i,1); paint(); }; box.appendChild(rm); w.appendChild(box); });
+    mbox.appendChild(w); };
+  paint();
+  const fi = el("input"); fi.type = "file"; fi.accept = "image/*,video/mp4,video/quicktime"; fi.multiple = true; fi.className = "hide";
+  fi.onchange = () => { [...fi.files].forEach(f => pending.push(f)); fi.value = ""; paint(); };
+  const fb = el("button","","📎 사진·영상 추가"); fb.onclick = () => fi.click();
+  c.appendChild(fb); c.appendChild(fi);
+  const paste = (ev) => { const it = [...(ev.clipboardData||{items:[]}).items].filter(x => x.type.startsWith("image/")); if(!it.length) return; it.forEach(x => pending.push(x.getAsFile())); paint(); };
+  c.addEventListener("paste", paste);
+  const upd = () => { const n = ta.value.length; cnt.textContent = n+" / 120자 권장 (최대 500자)"; cnt.className = "count"+(n>500||n>120?" bad":""); const tmp = {type:p.type, link:linkIn?linkIn.value:"", extra:ex.value}; ccnt.textContent = "댓글 "+commentOf(tmp).length+" / 500자"; ccnt.className = "count"+(commentOf(tmp).length>500?" bad":""); save.disabled = !ta.value.trim() || n>500 || commentOf(tmp).length>500 || busy; };
+  const b = el("div","row"); b.style.marginTop = "10px";
+  const save = el("button","pri","💾 임시저장");
+  save.onclick = async () => {
+    if(busy) return; busy = true; save.disabled = true;
+    try{
+      const urls = files.slice();
+      for(const f of pending){ say("올리는 중: "+f.name+" …"); urls.push(await uploadMedia(f)); }
+      const patch = {text:ta.value, extra:ex.value.trim(), topic:tp.value.trim()};
+      if(linkIn) patch.link = linkIn.value.trim();
+      const id = isNew ? "board-"+Date.now().toString(36) : p.id;
+      await mutate((arr) => {
+        let t = arr.find(x => x.id===id);
+        if(!t){ t = {id, type:p.type, status:"draft"}; arr.push(t); }
+        else if(t.status==="posted"){ throw new Error("이미 올라간 글이에요."); }
+        Object.assign(t, patch);
+        if(!patch.extra) delete t.extra; if(!patch.topic) delete t.topic;
+        t.topic = t.topic || ta.value.trim().split("\n")[0].slice(0,30);
+        if(urls.length) t.images = urls; else delete t.images; delete t.image;
+        if(t.status==="approved") { /* 수정해도 승인 상태와 시간은 유지 */ }
+      }, (isNew?"보드: 새 글 ":"보드: 글 수정 ")+id);
+      composing = null; editing = null; busy = false; say("임시저장했어요.","ok"); render();
+    }catch(e){ busy = false; say("저장 실패: "+e.message,"err"); save.disabled = false; }
+  };
+  const cancel = el("button","","취소"); cancel.onclick = () => { composing = null; editing = null; render(); };
+  b.appendChild(save); b.appendChild(cancel); c.appendChild(b);
+  ta.oninput = upd; ex.oninput = upd; if(linkIn) linkIn.oninput = upd; upd();
+  return c;
+}
+
+async function shrink(file){
+  const img = await new Promise((res,rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  const MAXW = 1440, r = Math.min(1, MAXW/Math.max(img.width,img.height));
+  const cv = document.createElement("canvas"); cv.width = Math.round(img.width*r); cv.height = Math.round(img.height*r);
+  cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+  return await new Promise(res => cv.toBlob(res,"image/jpeg",0.85));
+}
+async function uploadMedia(file){
+  const now = new Date(), ym = now.getFullYear()+"-"+pad(now.getMonth()+1);
+  const rnd = Math.random().toString(36).slice(2,8);
+  let blob = file, name, dir;
+  if(file.type.startsWith("video")){
+    if(file.size>60*1024*1024) throw new Error("영상이 너무 커요 (60MB 이하로 해 주세요)");
+    const ext = /quicktime/.test(file.type) ? "mov" : "mp4"; name = "v"+Date.now().toString(36)+rnd+"."+ext; dir = "videos/";
+  } else { blob = await shrink(file); name = "p"+Date.now().toString(36)+rnd+".jpg"; dir = "images/"+ym+"/"; }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  await gh("/repos/"+IMG+"/contents/"+dir+name, {method:"PUT", body:{message:"보드: 미디어 추가 "+name, content:toB64(bytes), branch:"main"}});
+  return RAW+dir+name;
+}
+
+// ---------- 동작 ----------
+async function approve(id){
+  const p = byId(id); const when = nextFree(p.type, id);
+  const val = prompt("올릴 시간을 확인하세요 (한국 시간). 이대로면 확인을 눌러요.\n형식: YYYY-MM-DD HH:MM", inputVal(when).replace("T"," "));
+  if(!val) return;
+  const d = fromInput(val.trim().replace(" ","T"));
+  if(isNaN(d.getTime())){ say("시간 형식이 올바르지 않아요.","err"); return; }
+  if(d.getTime() < Date.now()-60e3){ say("지난 시간이에요.","err"); return; }
+  await run(async () => { await mutate((arr) => { const t = arr.find(x => x.id===id); if(!t || t.status!=="draft") throw new Error("이미 상태가 바뀐 글이에요. 불러오기를 눌러 주세요."); const pr = problem(t); if(pr) throw new Error(pr); t.status = "approved"; t.scheduled_at = toIso(d); }, "보드: 승인 "+id); say("승인했어요. "+fmt(toIso(d))+"에 올라가요.","ok"); });
+}
+async function unapprove(id, fromFailed){
+  await run(async () => { await mutate((arr) => { const t = arr.find(x => x.id===id); if(!t || (t.status!=="approved" && t.status!=="failed")) throw new Error("이미 상태가 바뀐 글이에요."); t.status = "draft"; delete t.scheduled_at; delete t.error; }, "보드: 승인 취소 "+id); say("임시저장으로 돌렸어요.","ok"); });
+}
+async function del(id){
+  if(!confirm("이 초안을 삭제할까요?")) return;
+  await run(async () => { await mutate((arr) => { const i = arr.findIndex(x => x.id===id); if(i<0 || arr[i].status!=="draft") throw new Error("삭제할 수 없는 상태예요."); arr.splice(i,1); }, "보드: 삭제 "+id); say("삭제했어요.","ok"); });
+}
+async function dispatch(file, inputs){ await gh("/repos/"+BOT+"/actions/workflows/"+file+"/dispatches", {method:"POST", body:Object.assign({ref:"main"}, inputs?{inputs}:{})}); }
+async function waitRun(file, since, label){
+  for(let i=0;i<60;i++){
+    await sleep(5000);
+    const r = await gh("/repos/"+BOT+"/actions/workflows/"+file+"/runs?per_page=5&event=workflow_dispatch");
+    const x = (r.workflow_runs||[]).find(w => new Date(w.created_at).getTime() >= since-5000);
+    if(x && x.status==="completed") return x.conclusion;
+    say(label+" 진행 중… ("+(i+1)*5+"초)");
+  }
+  return "timeout";
+}
+async function postNow(id){
+  if(!confirm("지금 바로 Threads에 올릴까요?")) return;
+  await run(async () => {
+    await mutate((arr) => { const t = arr.find(x => x.id===id); if(!t || t.status!=="approved") throw new Error("승인된 글이 아니에요."); const pr = problem(t); if(pr) throw new Error(pr); t.scheduled_at = toIso(new Date(Date.now()-60e3)); }, "보드: 지금 올리기 "+id);
+    const since = Date.now(); await dispatch("publish.yml");
+    const res = await waitRun("publish.yml", since, "올리는 중");
+    await loadQueue(); const t = byId(id);
+    if(t && t.status==="posted") say("올라갔어요! 쓰레드에서 확인해 주세요.","ok");
+    else if(t && t.status==="failed") say("올리기 실패: "+(t.error||"알 수 없음"),"err");
+    else say("실행 결과: "+res+" — 잠시 후 불러오기를 눌러 확인해 주세요.","err");
+  });
+}
+async function run(fn){ if(busy) return; busy = true; try{ await fn(); }catch(e){ say(e.message,"err"); } busy = false; render(); }
+async function reload(){ try{ await loadQueue(); render(); say("불러왔어요.","ok"); }catch(e){ say(e.message,"err"); } }
+
+// ---------- 성과/리서치 ----------
+async function loadExtra(kind, path){ try{ const f = await readJSON(BOT, path); extra[kind] = f.data; }catch(e){ extra[kind] = null; } if(!busy && !editing && (tab==="stats"||tab==="research")) render(); }
+function refreshBar(v, label, at, file, kind, path){
+  const b = el("div","card row"); b.appendChild(el("span","",label+" 마지막 업데이트: "+(at||"아직 없음")));
+  const r = el("button","","🔄 새로고침"); r.onclick = () => run(async () => { say(label+" 새로 조회 중…"); const since = Date.now(); await dispatch(file); const res = await waitRun(file, since, label+" 조회 중"); await loadExtra(kind, path); say(res==="success" ? "새로 조회했어요." : "조회 결과: "+res, res==="success"?"ok":"err"); });
+  b.appendChild(r); v.appendChild(b);
+}
+function renderStats(v){
+  const I = extra.insights;
+  refreshBar(v, "성과", I && I.at, "insights.yml", "insights", "market/insights.json");
+  if(!I){ v.appendChild(el("div","sub","데이터가 아직 없어요.")); return; }
+  const rows = (I.posts||[]).slice().sort((a,b) => ((b.metrics.views||0)-(a.metrics.views||0)) || ((b.metrics.reposts||0)-(a.metrics.reposts||0)) || ((b.metrics.shares||0)-(a.metrics.shares||0)));
+  v.appendChild(el("div","sub","글 "+rows.length+"개 · 팔로워 "+(I.followers==null?"?":I.followers)+"명 · 조회수 → 리포스트 → 전달 순"));
+  const t = el("table"); t.innerHTML = "<tr><th>글</th><th>조회</th><th>리포스트</th><th>전달</th><th>좋아요</th></tr>";
+  rows.forEach(p => { const m = p.metrics||{}, tr = el("tr"); const td = el("td"); const a = el("a",""," "+(p.snippet||"").slice(0,40)); if(p.permalink){ a.href = p.permalink; a.target = "_blank"; a.rel = "noopener noreferrer"; } td.appendChild(a); tr.appendChild(td);
+    [m.views,m.reposts,m.shares,m.likes].forEach(x => tr.appendChild(el("td","",String(x||0)))); t.appendChild(tr); });
+  v.appendChild(t);
+}
+function renderResearch(v){
+  const M = extra.research, T = extra.trends;
+  refreshBar(v, "쿠팡 리서치", M && M.at, "market-research.yml", "research", "market/research.json");
+  if(M && M.sources){ M.sources.forEach(s => { const c = el("div","card"); c.appendChild(el("b","",s.label||s.key)); (s.items||[]).forEach((i,n) => { const r = el("div","row"); r.appendChild(el("span","sub",String(i.rank||n+1))); r.appendChild(el("span","",(i.keyword||i.name||"")+" · "+(i.price!=null?Number(i.price).toLocaleString()+"원":""))); if(i.short){ const b = el("button","","링크 복사"); b.onclick = () => { navigator.clipboard.writeText(i.short); say("링크를 복사했어요. 쿠팡글 쓰기의 링크 칸에 붙여 넣으세요.","ok"); }; r.appendChild(b); } c.appendChild(r); }); v.appendChild(c); }); }
+  refreshBar(v, "일상글 트렌드", T && T.at, "trend-research.yml", "trends", "market/trends.json");
+  if(T && T.themes){ T.themes.forEach(th => { const c = el("div","card"); c.appendChild(el("b","",th.theme)); th.items.slice().sort((a,b) => (b.growth||0)-(a.growth||0)).forEach(i => { c.appendChild(el("div","", i.keyword+"  "+(i.growth>=0?"▲":"▼")+Math.abs(Math.round((i.growth||0)*100))+"%")); }); v.appendChild(c); }); }
+}
+
+// ---------- 시작 ----------
+function showSetup(msg){
+  $("#app").classList.add("hide"); const s = $("#setup"); s.classList.remove("hide"); s.textContent = "";
+  s.appendChild(el("b","","처음 한 번: GitHub 열쇠(토큰) 넣기"));
+  s.appendChild(el("div","sub","열쇠는 이 기기의 브라우저에만 저장돼요. 다른 사람에게 보내지 마세요."));
+  if(msg) s.appendChild(el("div","count bad",msg));
+  const i = el("input"); i.type = "text"; i.placeholder = "github_pat_..."; i.autocomplete = "off"; i.style.margin = "8px 0"; s.appendChild(i);
+  const b = el("button","pri","저장하고 시작"); b.onclick = async () => { token = i.value.trim(); if(!token) return; localStorage.setItem("gh_token", token); start(); }; s.appendChild(b);
+}
+async function start(){
+  if(!token){ showSetup(); return; }
+  try{
+    await loadQueue();
+    $("#setup").classList.add("hide"); $("#app").classList.remove("hide");
+    render();
+    loadExtra("insights","market/insights.json"); loadExtra("research","market/research.json"); loadExtra("trends","market/trends.json");
+  }catch(e){ showSetup(e.message); }
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => { tab = b.dataset.t; editing = null; composing = null; render(); });
+// 성과·리서치 탭을 열 때 데이터가 늦게 오면 다시 그림
+setInterval(() => { if(!busy && (tab==="stats"||tab==="research") && !document.hidden) { /* 자동 갱신 없음 */ } }, 60000);
+start();
+</script>
+</body>
+</html>
