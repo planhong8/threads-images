@@ -182,6 +182,7 @@ textarea.ed{width:100%;min-height:220px;font:inherit;line-height:1.6;border:1px 
 <div class="wrap">
   <h1>쓰레드 글 검수 보드</h1>
   <div class="meta" id="meta"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px"><a class="btn" style="text-decoration:none;display:inline-block" target="_blank" rel="noopener noreferrer" href="https://claude.ai/code">💬 Claude 열기 (초안·오타 확인)</a><a class="btn" style="text-decoration:none;display:inline-block" target="_blank" rel="noopener noreferrer" href="https://github.com/planhong8/threads-bot/actions">🐙 GitHub 실행 기록</a><a class="btn" style="text-decoration:none;display:inline-block" target="_blank" rel="noopener noreferrer" href="https://github.com/planhong8/threads-images">🖼 GitHub 사진 저장소</a></div>
   <div class="ro" id="ro"></div>
   <div class="sticky">
     <div class="banner" id="banner"></div>
@@ -1046,7 +1047,7 @@ function renderComposer(t, box){
   const ta = el("textarea","ed"); ta.value = composer.text; ta.placeholder = t==="coupang" ? "직접 써본 느낌을 내 말투로 써 주세요 (써보지 않은 상품은 사실 위주로)" : "오늘 있었던 일, 본 것, 느낀 점을 써 주세요";
   const cnt = el("div","count");
   let linkIn = null, pointsIn = null, caseBox = null, prodIn = null;
-  if(t==="coupang" && composer.product){
+  if(false && t==="coupang" && composer.product){
     const pr = composer.product;
     const box2 = el("div","aibox");
     box2.appendChild(el("div","lab2","🎯 이 상품의 소구 포인트 — 1~2줄만 적어 주세요 (내 말투 그대로 살려서 3가지 초안을 만들어요)"));
