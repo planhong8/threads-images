@@ -19,9 +19,10 @@ h1{font-size:22px;margin:8px 0 2px}
 .cov .low{color:var(--bad)}
 .cov .good{color:var(--ok)}
 .tt{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.tt .hd,.tt .tr{display:grid;grid-template-columns:76px 1fr 1fr;gap:6px;align-items:stretch;padding:8px 10px}
+.tt .hd,.tt .tr{display:grid;grid-template-columns:62px repeat(4,minmax(0,1fr));gap:6px;align-items:stretch;padding:8px 10px}
 .tt .hd{background:#fafaf8;color:var(--sub);font-size:12px;font-weight:600;border-bottom:1px solid var(--line)}
 .tt .tr{border-bottom:1px solid var(--line)}
+@media (max-width:560px){.tt .hd,.tt .tr{gap:3px;padding:6px 4px;grid-template-columns:44px repeat(4,minmax(0,1fr))}.tt .hd{font-size:10px}.cell{padding:4px;font-size:11px}.cell .th{display:none}}
 .tt .tr:last-child{border-bottom:0}
 .tt .day{font-weight:600;font-size:13px;align-self:center}
 .tt .today .day{color:var(--accent)}
@@ -207,6 +208,14 @@ textarea.ed{width:100%;min-height:220px;font:inherit;line-height:1.6;border:1px 
     <div id="write-life"></div>
   </section>
 
+  <section class="panel" id="p-igcoupang" role="tabpanel" hidden>
+    <div id="write-igcoupang"></div>
+  </section>
+
+  <section class="panel" id="p-iglife" role="tabpanel" hidden>
+    <div id="write-iglife"></div>
+  </section>
+
   <section class="panel" id="p-stats" role="tabpanel" hidden>
     <div class="meta" id="stmeta"></div>
     <div id="stbar"></div>
@@ -228,8 +237,10 @@ const BOT = "planhong8/threads-bot", IMG = "planhong8/threads-images";
 const IMAGE_PREFIX = "https://raw.githubusercontent.com/" + IMG + "/main/";
 const COUPANG_PREFIX = "https://link.coupang.com/";
 const DISC = "이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.";
-const SLOT_TIME = {life: "08:00", coupang: "20:00"};      // 둘 다 매일
-const TYPES = ["life", "coupang"];
+const SLOT_TIME = {life: "08:00", coupang: "20:00", iglife: "12:00", igcoupang: "22:00"};      // 모두 매일
+const TYPES = ["life", "coupang", "iglife", "igcoupang"];
+const isIg = (t) => t === "iglife" || t === "igcoupang";
+const maxLen = (t) => isIg(t) ? 2200 : 500;
 const WEEKDAY = "일월화수목금토";
 const WF = {market: "market-research.yml", trend: "trend-research.yml", insights: "insights.yml"};
 let token = "";
@@ -298,9 +309,10 @@ function getComment(p){
   return ex || p.comment || null;
 }
 function validate(p){
-  if((p.text || "").length > 500) return "500자 초과 (" + p.text.length + "자)";
+  if((p.text || "").length > maxLen(p.type)) return maxLen(p.type) + "자 초과 (" + p.text.length + "자)";
   const imgs = getImages(p);
-  if(imgs.length > 20) return "이미지는 최대 20장";
+  if(isIg(p.type) && !imgs.length) return "인스타그램은 사진이나 영상이 꼭 필요해요";
+  if(imgs.length > (isIg(p.type) ? 10 : 20)) return "이미지는 최대 " + (isIg(p.type) ? 10 : 20) + "장";
   if(imgs.some(u => !u.startsWith(IMAGE_PREFIX))) return "이미지 주소가 이미지 저장소(threads-images) 것이 아님";
   if(p.type === "coupang" && !(p.link || "").trim().startsWith(COUPANG_PREFIX)) return "쿠팡 링크(https://link.coupang.com/...)가 아직 채워지지 않음";
   const c = getComment(p);
@@ -355,7 +367,7 @@ function apply(posts, ch, now){
   Object.keys(ch.newPosts || {}).forEach(pid => {
     const n = ch.newPosts[pid] || {}, t = n.type, text = n.text;
     if(byId[pid]) { log.push("[건너뜀] " + pid + ": 이미 대기열에 있는 글"); return; }
-    if(TYPES.indexOf(t) < 0 || typeof text !== "string" || !text.trim() || text.length > 500){ log.push("[건너뜀] " + pid + ": 새 글의 종류나 본문이 올바르지 않음"); return; }
+    if(TYPES.indexOf(t) < 0 || typeof text !== "string" || !text.trim() || text.length > maxLen(t)){ log.push("[건너뜀] " + pid + ": 새 글의 종류나 본문이 올바르지 않음"); return; }
     const p = {id: pid, type: t, status: "draft", topic: n.topic || text.trim().split("\n")[0].slice(0, 30), text};
     if(t === "coupang") p.link = (n.link || "").trim();
     if(n.note) p.note = n.note;
@@ -367,7 +379,7 @@ function apply(posts, ch, now){
     const p = byId[pid], text = ch.texts[pid];
     if(!p) log.push("[건너뜀] " + pid + ": 대기열에 없는 글");
     else if(p.status !== "draft") log.push("[건너뜀] " + pid + ": 초안이 아니라 본문을 바꾸지 않음 (" + p.status + ")");
-    else if(typeof text !== "string" || !text.trim() || text.length > 500) log.push("[건너뜀] " + pid + ": 본문이 비었거나 500자를 넘음");
+    else if(typeof text !== "string" || !text.trim() || text.length > maxLen(p.type)) log.push("[건너뜀] " + pid + ": 본문이 비었거나 " + maxLen(p.type) + "자를 넘음");
     else if(text !== p.text){ p.text = text; log.push("[수정] " + pid + ": 본문 변경 (" + text.length + "자)"); }
   });
   Object.keys(ch.comments || {}).forEach(pid => {
@@ -450,7 +462,7 @@ function card(p){
 }
 function coverage(posts, now){
   const out = {};
-  [["life", "일상글"], ["coupang", "쿠팡글"]].forEach(([t, label]) => {
+  [["life", "쓰레드 일상"], ["coupang", "쓰레드 쿠팡"], ["iglife", "인스타 일상"], ["igcoupang", "인스타 쿠팡"]].forEach(([t, label]) => {
     const fut = posts.filter(p => p.type === t && p.status === "approved" && p.scheduled_at && new Date(p.scheduled_at) > now).map(p => new Date(p.scheduled_at)).sort((a, b) => a - b);
     const last = fut[fut.length - 1];
     const days = last ? Math.round((slotDate(dayStr(last), "00:00") - slotDate(dayStr(now), "00:00")) / 86400e3) : 0;
@@ -462,7 +474,7 @@ function timetable(now){
   const rows = [];
   for(let d = 0; d < 14; d++){
     const dt = new Date(now.getTime() + d * 86400e3), k = kst(dt);
-    rows.push({label: k.m + "/" + k.d + "(" + WEEKDAY[k.wd] + ")", iso: dayStr(dt), today: d === 0, cells: {life: {kind: "empty"}, coupang: {kind: "empty"}}});
+    rows.push({label: k.m + "/" + k.d + "(" + WEEKDAY[k.wd] + ")", iso: dayStr(dt), today: d === 0, cells: {life: {kind: "empty"}, coupang: {kind: "empty"}, iglife: {kind: "empty"}, igcoupang: {kind: "empty"}}});
   }
   return rows;
 }
@@ -579,12 +591,17 @@ window.__liveLoadData = loadData;
 <script>
 let DATA = null;
 const STATUS = {draft:"초안", approved:"승인됨", posted:"게시됨", failed:"실패"};
-const TYPE = {life:"생활수다", coupang:"쿠팡"};
-const sub = {coupang:"research", life:"write"};
+const TYPE = {life:"생활수다", coupang:"쿠팡", iglife:"인스타 일상", igcoupang:"인스타 쿠팡"};
+const TYPES4 = ["life","coupang","iglife","igcoupang"];
+const TABS = ["coupang","life","igcoupang","iglife","plan","stats"];
+const isIg = (t) => t==="iglife" || t==="igcoupang";
+const LIM = (t) => isIg(t) ? 2200 : 500;
+let statPlat = "threads";
+const sub = {coupang:"research", life:"write", igcoupang:"write", iglife:"write"};
 let composer = null, selPosted = null;
 const openIds = new Set(), openCats = new Set();
 let tab = "coupang";
-try { const t0 = localStorage.getItem("board-tab"); if(["coupang","life","plan","stats"].includes(t0)) tab = t0; } catch(e){}
+try { const t0 = localStorage.getItem("board-tab"); if(TABS.includes(t0)) tab = t0; } catch(e){}
 const state = {texts:{}, approve:{}, order:{}, move:{}, newPosts:{}, photos:{}, picks:{}, comments:{}, videos:{}, refresh:{}, cancel:{}, now:{}, rmImg:{}};
 const photoData = {};   // 사진 id → 화면에 보여 줄 data URL
 let dbh = null, pasteTarget = null, smp = null;
@@ -656,8 +673,8 @@ function effDates(){            // {글 id: 날짜} — 날짜 변경(맞바꿈 
   return m;
 }
 function projection(){            // {유형: {날짜: 글 id}} 초안이 들어갈 자리
-  const out = {life:{}, coupang:{}}, eff = effDates();
-  ["life","coupang"].forEach(t => {
+  const out = {life:{}, coupang:{}, iglife:{}, igcoupang:{}}, eff = effDates();
+  TYPES4.forEach(t => {
     const taken = new Set(DATA.posts.filter(p => p.type===t && (p.status==="posted" ? p.date : eff[p.id])).map(p => p.status==="posted" ? p.date : eff[p.id]));
     const free = DATA.days[t].filter(d => !taken.has(d));
     getOrder(t).forEach((id,i) => { if(free[i]) out[t][free[i]] = id; });
@@ -666,7 +683,7 @@ function projection(){            // {유형: {날짜: 글 id}} 초안이 들어
 }
 function changeCount(){
   let n = Object.keys(state.newPosts).length + Object.keys(state.move).length + Object.keys(state.texts).length + Object.keys(state.comments).length + Object.keys(state.videos).length + Object.keys(state.refresh).length + Object.keys(state.cancel).length + Object.keys(state.now).length + Object.keys(state.rmImg).length + Object.values(state.photos).reduce((a,l) => a+l.length, 0) + Object.keys(state.approve).filter(k => state.approve[k]).length;
-  ["life","coupang"].forEach(t => { if(JSON.stringify(getOrder(t)) !== JSON.stringify(draftIds(t))) n++; });
+  TYPES4.forEach(t => { if(JSON.stringify(getOrder(t)) !== JSON.stringify(draftIds(t))) n++; });
   return n;
 }
 
@@ -840,8 +857,9 @@ function renderBanner(){
 
 function readiness(p){
   const todo = [];
-  if(p.problem && !/500자 초과/.test(p.problem)) todo.push(p.problem);
-  if(text(p).length > 500) todo.push("500자 초과 ("+text(p).length+"자)");
+  if(p.problem && !/자 초과/.test(p.problem)) todo.push(p.problem);
+  if(text(p).length > LIM(p.type)) todo.push(LIM(p.type)+"자 초과 ("+text(p).length+"자)");
+  if(isIg(p.type) && !(p.n_images || (state.photos[p.id]||[]).length) && !todo.some(x => /사진이나 영상/.test(x))) todo.push("인스타그램은 사진이나 영상이 꼭 필요해요");
   return todo;
 }
 
@@ -876,7 +894,7 @@ function cardEl(p){
       });
       const ca = el("textarea","ed"); ca.value = cmt(p); ca.placeholder = "댓글에 달 자세한 내용 (선택)"; ca.style.minHeight = "70px";
       const cc = el("div","count");
-      const upd = () => { const ov = ta.value.length>120; cnt.textContent = ta.value.length+" / 120자 권장 (최대 500자)"+(ov ? " — 120자를 넘었어요" : ""); const cl = cmtFullOf(p, ca.value).length; cc.textContent = "댓글 "+cl+" / 500자"; const bad = !ta.value.trim() || ta.value.length>500 || cl>500; apply.disabled = bad; cnt.style.color = bad||ov ? "var(--bad)" : ""; cc.style.color = cl>500 ? "var(--bad)" : ""; };
+      const upd = () => { const ig = isIg(p.type), ov = !ig && ta.value.length>120; cnt.textContent = ig ? ta.value.length+" / "+LIM(p.type)+"자" : ta.value.length+" / 120자 권장 (최대 500자)"+(ov ? " — 120자를 넘었어요" : ""); const cl = cmtFullOf(p, ca.value).length; cc.textContent = "댓글 "+cl+" / 500자"; const bad = !ta.value.trim() || ta.value.length>LIM(p.type) || cl>500; apply.disabled = bad; cnt.style.color = bad||ov ? "var(--bad)" : ""; cc.style.color = cl>500 ? "var(--bad)" : ""; };
       ta.oninput = upd; ca.oninput = upd; upd();
       c.appendChild(ta); c.appendChild(cnt); c.appendChild(el("div","lab2","댓글 내용 (자세한 설명은 여기에. 쿠팡글은 파트너스 문구와 링크 아래에 붙어요)")); c.appendChild(ca); c.appendChild(cc);
       const row = el("div","btns"); row.appendChild(apply);
@@ -912,7 +930,7 @@ function cardEl(p){
       if(p.n_images>1) c.appendChild(el("div","count","사진 "+p.n_images+"장 (옆으로 넘겨 보는 슬라이드, 맨 앞이 대표 사진)"));
     } else if(p.isNew) { c.appendChild(el("div","noimg", p.note ? "사진 메모: "+p.note : "사진은 대화창에 보내 주시면 붙여 드려요 (없으면 글만 올라가요)")); }
     else { c.appendChild(el("div","noimg","첨부 사진 없음 (글만 올라가요)")); }
-    if(editing!==p.id) c.appendChild(el("div","count", text(p).length+" / 500자"));
+    if(editing!==p.id) c.appendChild(el("div","count", text(p).length+" / "+LIM(p.type)+"자"));
 
     const shown = p.isNew ? p.comment : cmtFull(p);
     if(shown){
@@ -1066,8 +1084,8 @@ function renderComposer(t, box){
     box.appendChild(b); return;
   }
   const c = el("div","card comp");
-  c.appendChild(el("div","who", t==="coupang" ? "새 쿠팡글 쓰기" : "새 일상글 쓰기"));
-  const ta = el("textarea","ed"); ta.value = composer.text; ta.placeholder = t==="coupang" ? "직접 써본 느낌을 내 말투로 써 주세요 (써보지 않은 상품은 사실 위주로)" : "오늘 있었던 일, 본 것, 느낀 점을 써 주세요";
+  c.appendChild(el("div","who", "새 글 쓰기 · "+TYPE[t]));
+  const ta = el("textarea","ed"); ta.value = composer.text; ta.placeholder = isIg(t) ? "인스타에 올릴 글을 써 주세요 (쓰레드 글을 바탕으로 고쳐 써도 돼요)" : t==="coupang" ? "직접 써본 느낌을 내 말투로 써 주세요 (써보지 않은 상품은 사실 위주로)" : "오늘 있었던 일, 본 것, 느낀 점을 써 주세요";
   const cnt = el("div","count");
   let linkIn = null, pointsIn = null, caseBox = null, prodIn = null;
   if(false && t==="coupang" && composer.product){
@@ -1111,7 +1129,8 @@ function renderComposer(t, box){
     linkIn = el("input","inp"); linkIn.type = "url"; linkIn.value = composer.link; linkIn.placeholder = "https://link.coupang.com/a/..."; linkIn.oninput = () => { composer.link = linkIn.value; const f = findBySeen(linkIn.value); if(f && prodIn && !prodIn.value.trim()){ prodIn.value = f.name||f.keyword||""; composer.product = {name:f.name||"", keyword:f.keyword||"", price:f.price==null?null:f.price, label:f.label||"", rank:f.rank||null}; } }; c.appendChild(linkIn);
     c.appendChild(el("div","hint","리서치의 상품 옆 \"글쓰기\" 버튼을 누르면 링크가 자동으로 채워져요. 댓글 맨 위에는 파트너스 문구가 자동으로 붙어요."));
   }
-  c.appendChild(el("div","lab2","댓글 내용 (선택) — 자세한 설명은 여기에. 쿠팡글은 파트너스 문구·링크 아래에 붙어요"));
+  if(t==="igcoupang") c.appendChild(el("div","hint","본문 맨 아래에 \"구매 링크는 프로필 링크에서 확인해 주세요.\"와 쿠팡 파트너스 문구가 자동으로 붙어요. (인스타에서는 링크가 눌리지 않아요)"));
+  c.appendChild(el("div","lab2", isIg(t) ? "댓글 내용 (선택) — 글이 올라간 직후 달려요" : "댓글 내용 (선택) — 자세한 설명은 여기에. 쿠팡글은 파트너스 문구·링크 아래에 붙어요"));
   const exIn = el("textarea","ed"); exIn.style.minHeight = "70px"; exIn.value = composer.extra||""; exIn.oninput = () => { composer.extra = exIn.value; }; c.appendChild(exIn);
   c.appendChild(el("div","lab2","제목 메모 (선택, 목록에 보이는 이름)"));
   const topicIn = el("input","inp"); topicIn.value = composer.topic; topicIn.oninput = () => { composer.topic = topicIn.value; }; c.appendChild(topicIn);
@@ -1122,7 +1141,7 @@ function renderComposer(t, box){
     state.newPosts[id] = {type:t, text:ta.value, link:linkIn?linkIn.value.trim():"", topic:topicIn.value.trim(), note:noteIn.value.trim(), extra:exIn.value.trim()};
     composer = null; persist(); render();
   });
-  const upd = () => { const ov = ta.value.length>120; cnt.textContent = ta.value.length+" / 120자 권장 (최대 500자)"+(ov ? " — 120자를 넘었어요" : ""); const bad = !ta.value.trim() || ta.value.length>500; save.disabled = bad; cnt.style.color = bad||ov ? "var(--bad)" : ""; };
+  const upd = () => { const ov = !isIg(t) && ta.value.length>120; cnt.textContent = isIg(t) ? ta.value.length+" / "+LIM(t)+"자 (사진·영상은 저장한 뒤 카드에서 올려요)" : ta.value.length+" / 120자 권장 (최대 500자)"+(ov ? " — 120자를 넘었어요" : ""); const bad = !ta.value.trim() || ta.value.length>LIM(t); save.disabled = bad; cnt.style.color = bad||ov ? "var(--bad)" : ""; };
   ta.oninput = () => { composer.text = ta.value; upd(); }; upd();
   if(composer._paint) composer._paint();
   const row = el("div","btns"); row.appendChild(save); row.appendChild(btn("취소","",() => { composer = null; render(); })); c.appendChild(row);
@@ -1177,7 +1196,7 @@ function renderWrite(t){
 
 function renderCov(){
   const box = $("#cov"); box.textContent = "";
-  ["life","coupang"].forEach(t => {
+  TYPES4.forEach(t => {
     const c = DATA.coverage[t];
     const d = el("div");
     d.appendChild(el("div","sub",c.label+" 예약"));
@@ -1193,13 +1212,13 @@ function renderCov(){
 function renderTT(){
   const box = $("#tt"); box.textContent = "";
   const proj = projection(), eff = effDates();
-  const hd = el("div","hd"); hd.appendChild(el("div","","날짜")); hd.appendChild(el("div","","일상글 · 아침")); hd.appendChild(el("div","","쿠팡글 · 저녁"));
+  const hd = el("div","hd"); hd.appendChild(el("div","","날짜")); ["쓰레드 일상·아침","쓰레드 쿠팡·저녁","인스타 일상·낮","인스타 쿠팡·밤"].forEach(h => hd.appendChild(el("div","",h)));
   box.appendChild(hd);
   const goCard = (pid) => { const p = byId(pid); if(!p) return; setTab(p.type); sub[p.type] = "write"; if(p.status==="posted") selPosted = pid; else openIds.add(pid); render(); const c = document.getElementById("card-"+pid); if(c) c.scrollIntoView({behavior:"smooth", block:"center"}); };
   DATA.timetable.forEach(r => {
     const tr = el("div","tr"+(r.today?" today":""));
     tr.appendChild(el("div","day",r.label+(r.today?" 오늘":"")));
-    ["life","coupang"].forEach(t => {
+    TYPES4.forEach(t => {
       const placed = DATA.posts.find(p => p.type===t && ((p.status==="posted" && p.date===r.iso) || (p.status==="approved" && eff[p.id]===r.iso)));
       const draftId = placed ? null : proj[t][r.iso];
       const sched = placed && placed.status==="approved";
@@ -1275,9 +1294,28 @@ function refreshBar(meta, kind, what, at){
   }
   meta.parentNode.insertBefore(bar, meta);
 }
+function renderIgStats(box, bar, meta){
+  const posts = DATA.posts.filter(p => isIg(p.type) && p.status==="posted").sort((a,b) => (b.date||"").localeCompare(a.date||""));
+  meta.textContent = "인스타그램에 올라간 글 "+posts.length+"개";
+  box.appendChild(el("div","hint","조회수·좋아요 같은 숫자는 아직 가져오지 않아요 (인스타 성과 읽기 권한이 필요해요). 지금은 올라간 글 목록만 보여요."));
+  if(!posts.length){ box.appendChild(el("div","empty","아직 인스타그램에 올라간 글이 없어요.")); return; }
+  const wrap = el("div","mk");
+  posts.forEach(p => {
+    const r = el("div","pr"); const f = firstImg(p);
+    if(f){ const im = el("img","th"); im.src = f; im.alt = ""; r.appendChild(im); }
+    const d = el("div"); d.appendChild(el("div","",(p.topic||"").slice(0,40)));
+    d.appendChild(el("div","count",TYPE[p.type]+" · "+(p.when||"")));
+    r.appendChild(d); wrap.appendChild(r);
+  });
+  box.appendChild(wrap);
+}
 function renderStats(){
   const I = DATA.insights, box = $("#st"), bar = $("#stbar"), meta = $("#stmeta");
   box.textContent = ""; bar.textContent = ""; meta.textContent = "";
+  const plat = el("div","btns"); plat.style.marginTop = "0";
+  [["threads","🧵 쓰레드"],["ig","📷 인스타그램"]].forEach(([k,l]) => plat.appendChild(btn(l, statPlat===k ? "pri" : "", () => { statPlat = k; render(); })));
+  bar.appendChild(plat);
+  if(statPlat==="ig"){ renderIgStats(box, bar, meta); return; }
   refreshBar(meta, "insights", "성과", I && I.at);
   if(!I){ box.appendChild(el("div","empty","아직 성과 데이터가 없어요. GitHub에서 \"내 글 성과 읽기\"를 한 번 실행해 주세요.")); return; }
   meta.textContent = "갱신 "+I.at+" · 글 "+(I.posts||[]).length+"개(앱에서 직접 올린 글 포함) · 팔로워 "+(I.followers==null ? "?" : I.followers)+"명 · 자동으로 갱신하지 않아요(위 새로고침 요청으로만). 숫자는 쓰레드가 알려 주는 값이에요. 앱 글의 쿠팡/일상 구분은 본문에 \"쿠팡\"이 있는지로 추정한 거예요.";
@@ -1426,12 +1464,12 @@ function setTab(t){
   tab = t;
   try { localStorage.setItem("board-tab", t); } catch(e){}
   renderTabs();
-  ["coupang","life","plan","stats"].forEach(k => { $("#p-"+k).hidden = (k !== tab); });
+  TABS.forEach(k => { $("#p-"+k).hidden = (k !== tab); });
 }
 function renderTabs(){
   const box = $("#tabs"); box.textContent = "";
   const drafts = (t) => allPosts().filter(p => p.type===t && p.status==="draft").length;
-  [["coupang","A 쿠파스","coupang"],["life","B 일상생활글","life"],["plan","총괄 시간표",null],["stats","📊 성과",null]].forEach(([k,label,t]) => {
+  [["coupang","A 쓰레드 쿠파스","coupang"],["life","B 쓰레드 일상글","life"],["igcoupang","C 인스타 쿠파스","igcoupang"],["iglife","D 인스타 일상글","iglife"],["plan","총괄 시간표",null],["stats","📊 성과",null]].forEach(([k,label,t]) => {
     const b = el("button","tab",label); b.type = "button"; b.setAttribute("role","tab"); b.setAttribute("aria-selected", String(tab===k));
     if(t && drafts(t)) b.appendChild(el("span","n","초안 "+drafts(t)));
     b.onclick = () => { setTab(k); window.scrollTo({top:0}); };
@@ -1454,9 +1492,9 @@ function renderSubs(){
 function render(){
   $("#meta").textContent = "총 "+DATA.posts.length+"개 · 불러온 시각 "+DATA.generated+" · 저장소의 실제 상태를 바로 보고, 누르면 바로 저장돼요";
   renderBanner(); renderTabs();
-  ["coupang","life","plan","stats"].forEach(k => { $("#p-"+k).hidden = (k !== tab); });
+  TABS.forEach(k => { $("#p-"+k).hidden = (k !== tab); });
   renderSubs(); renderMarket(); renderPicks(); renderTrends(); renderStats(); renderCov(); renderTT();
-  ["coupang","life"].forEach(t => renderWrite(t));
+  TYPES4.forEach(t => renderWrite(t));
 }
 window.__liveAfter = async function(d){
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
