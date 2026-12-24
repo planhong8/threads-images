@@ -127,6 +127,21 @@ textarea.ed{width:100%;min-height:220px;font:inherit;line-height:1.6;border:1px 
 .tab[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
 .tab .n{display:inline-block;background:var(--draftbg);color:var(--draft);border-radius:999px;font-size:11.5px;padding:0 7px;margin-left:5px}
 .panel[hidden]{display:none}
+:root{--thc:#1f2933;--thbg:#eceef0;--igc:#c13584;--igbg:#fbe9f3}
+#p-coupang,#p-life{border-top:3px solid var(--thc);padding-top:8px}
+#p-igcoupang,#p-iglife{border-top:3px solid var(--igc);padding-top:8px}
+.tab.gth{background:var(--thbg)}
+.tab.gig{background:var(--igbg)}
+.tab.gth[aria-selected="true"]{color:var(--thc);border-bottom-color:var(--thc)}
+.tab.gig[aria-selected="true"]{color:var(--igc);border-bottom-color:var(--igc)}
+.tab.gig.first{margin-left:10px;border-left:2px solid var(--line)}
+.cov>div.g-th{border-left:5px solid var(--thc)}
+.cov>div.g-ig{border-left:5px solid var(--igc);background:var(--igbg)}
+.tt .hd .g-th{background:var(--thbg);border-radius:6px;padding:3px 5px;color:var(--thc)}
+.tt .hd .g-ig{background:var(--igbg);border-radius:6px;padding:3px 5px;color:var(--igc)}
+.tt .hd>div:nth-child(4),.tt .tr>div:nth-child(4){border-left:2px solid #b9b9b3;padding-left:6px}
+.cell.g-th{box-shadow:inset 3px 0 0 var(--thc)}
+.cell.g-ig{box-shadow:inset 3px 0 0 var(--igc)}
 .mk .grp{background:#fafaf8;padding:8px 12px;font-weight:700;font-size:13.5px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
 .mk .grp span{color:var(--sub);font-weight:400;font-size:12px}
 .mk .it{grid-template-columns:30px 48px 1fr;padding:8px 12px}
@@ -406,6 +421,18 @@ function apply(posts, ch, now){
   };
   Object.keys(ch.photoUrls || {}).forEach(pid => addMedia(pid, ch.photoUrls[pid]));
   Object.keys(ch.videos || {}).forEach(pid => { const u = (ch.videos[pid] || "").trim(); if(u && isVid(u)) addMedia(pid, [u]); else if(u) log.push("[건너뜀] " + pid + ": 영상 주소가 올바르지 않음"); });
+  Object.keys(ch.copy || {}).forEach(nid => {
+    const x = ch.copy[nid] || {}, src = byId[x.src];
+    if(byId[nid]) return;
+    if(!src || TYPES.indexOf(x.type) < 0 || x.type === src.type){ log.push("[건너뜀] " + nid + ": 보낼 글을 찾지 못함"); return; }
+    const np = {id: nid, type: x.type, status: "draft", topic: src.topic || "", text: src.text, copied_from: src.id};
+    const im = getImages(src); if(im.length) np.images = im;
+    if(src.link) np.link = src.link;
+    if((src.extra || "").trim()) np.extra = src.extra.trim();
+    posts.push(np); byId[nid] = np;
+    const w = validate(np);
+    log.push("[보냄] " + (isIg(x.type) ? "인스타" : "쓰레드") + " 임시저장으로 보냈어요" + (w ? " — 고칠 것: " + w : ""));
+  });
   const orders = ch.order || {};
   Object.keys(orders).forEach(t => {
     if(!Array.isArray(orders[t]) || TYPES.indexOf(t) < 0) return;
@@ -456,7 +483,7 @@ function card(p){
   let when = null, date = null;
   if(p.scheduled_at){ const k = kst(new Date(p.scheduled_at)); when = z(k.m) + "/" + z(k.d) + " " + z(k.hh) + ":" + z(k.mm); date = dayStr(new Date(p.scheduled_at)); }
   return {id: p.id, topic: p.topic || first.slice(0, 40), type: p.type || "life", status: p.status, when, date, text: p.text,
-    urls: imgs, images: imgs.map(u => isVid(u) ? null : u), n_images: imgs.length, comment: getComment(p), extra: p.extra || "",
+    urls: imgs, images: imgs.map(u => isVid(u) ? null : u), n_images: imgs.length, comment: getComment(p), extra: p.extra || "", copied_from: p.copied_from || null,
     vids: imgs.map(u => isVid(u) ? u.split("/").pop() : ""), link_ok: p.type !== "coupang" || (p.link || "").startsWith(COUPANG_PREFIX),
     problem: validate(p), error: p.error || null};
 }
@@ -532,15 +559,15 @@ window.__liveUpload = uploadVideo;
 
 /* ---- 저장 (페이지의 ref.set 이 여기로 온다) ---- */
 async function applyAndPush(d){
-  const ch = {texts: d.texts, comments: d.comments, videos: d.videos, approve: d.approve, order: d.order, move: d.move, newPosts: d.newPosts, cancel: d.cancel, now: d.now, rmImg: d.rmImg, photoUrls: {}};
+  const ch = {texts: d.texts, comments: d.comments, videos: d.videos, approve: d.approve, order: d.order, move: d.move, newPosts: d.newPosts, cancel: d.cancel, now: d.now, rmImg: d.rmImg, copy: d.copy, photoUrls: {}};
   for(const pid of Object.keys(d.photos || {})){
     for(const ph of d.photos[pid]){ const data = photoStore[ph.id]; if(!data) continue; (ch.photoUrls[pid] = ch.photoUrls[pid] || []).push(await uploadPhoto(pid, data)); }
   }
   const msgs = []; let log = [];
-  const has = ["texts", "comments", "videos", "approve", "order", "move", "newPosts", "cancel", "now", "photoUrls", "rmImg"].some(k => ch[k] && Object.keys(ch[k]).some(x => k === "order" ? true : ch[k][x]));
+  const has = ["texts", "comments", "videos", "approve", "order", "move", "newPosts", "cancel", "now", "photoUrls", "rmImg", "copy"].some(k => ch[k] && Object.keys(ch[k]).some(x => k === "order" ? true : ch[k][x]));
   if(has){
     await mutate((arr) => { log = apply(arr, ch, new Date()); return log.length ? undefined : false; }, "보드: 변경 반영");
-    log.filter(l => /^\[(건너뜀|승인 불가|올리기 불가)/.test(l)).forEach(l => msgs.push(l));
+    log.filter(l => /^\[(건너뜀|승인 불가|올리기 불가|보냄)/.test(l)).forEach(l => msgs.push(l));
     if(log.some(l => l.indexOf("[지금 올리기]") === 0)){
       const since = Date.now(); await dispatch("publish.yml");
       const res = await waitRun("publish.yml", since, 240); msgs.push("올리기 실행 결과: " + res);
@@ -602,7 +629,7 @@ let composer = null, selPosted = null;
 const openIds = new Set(), openCats = new Set();
 let tab = "coupang";
 try { const t0 = localStorage.getItem("board-tab"); if(TABS.includes(t0)) tab = t0; } catch(e){}
-const state = {texts:{}, approve:{}, order:{}, move:{}, newPosts:{}, photos:{}, picks:{}, comments:{}, videos:{}, refresh:{}, cancel:{}, now:{}, rmImg:{}};
+const state = {texts:{}, approve:{}, order:{}, move:{}, newPosts:{}, photos:{}, picks:{}, comments:{}, videos:{}, refresh:{}, cancel:{}, now:{}, rmImg:{}, copy:{}};
 const photoData = {};   // 사진 id → 화면에 보여 줄 data URL
 let dbh = null, pasteTarget = null, smp = null;
 let ref = null, dirty = false, saving = false, again = false, timer = null, editing = null, confirmReset = false;
@@ -682,7 +709,7 @@ function projection(){            // {유형: {날짜: 글 id}} 초안이 들어
   return out;
 }
 function changeCount(){
-  let n = Object.keys(state.newPosts).length + Object.keys(state.move).length + Object.keys(state.texts).length + Object.keys(state.comments).length + Object.keys(state.videos).length + Object.keys(state.refresh).length + Object.keys(state.cancel).length + Object.keys(state.now).length + Object.keys(state.rmImg).length + Object.values(state.photos).reduce((a,l) => a+l.length, 0) + Object.keys(state.approve).filter(k => state.approve[k]).length;
+  let n = Object.keys(state.newPosts).length + Object.keys(state.move).length + Object.keys(state.texts).length + Object.keys(state.comments).length + Object.keys(state.videos).length + Object.keys(state.refresh).length + Object.keys(state.cancel).length + Object.keys(state.now).length + Object.keys(state.rmImg).length + Object.keys(state.copy).length + Object.values(state.photos).reduce((a,l) => a+l.length, 0) + Object.keys(state.approve).filter(k => state.approve[k]).length;
   TYPES4.forEach(t => { if(JSON.stringify(getOrder(t)) !== JSON.stringify(draftIds(t))) n++; });
   return n;
 }
@@ -703,7 +730,7 @@ async function flush(){
       const ap = {}; Object.keys(state.approve).forEach(k => { if(state.approve[k]) ap[k] = true; });
       lastSaved = Math.max(Date.now(), lastSaved+1);
       dlog("저장 시도: 수정글="+keysOf(state.texts)+" 사진="+Object.values(state.photos).reduce((a,l) => a+l.length, 0)+" 승인="+keysOf(ap)+" savedAt="+lastSaved);
-      await ref.set({texts: state.texts, approve: ap, order: state.order, move: state.move, newPosts: state.newPosts, photos: state.photos, picks: state.picks, comments: state.comments, videos: state.videos, refresh: state.refresh, cancel: state.cancel, now: state.now, rmImg: state.rmImg, savedAt: lastSaved});
+      await ref.set({texts: state.texts, approve: ap, order: state.order, move: state.move, newPosts: state.newPosts, photos: state.photos, picks: state.picks, comments: state.comments, videos: state.videos, refresh: state.refresh, cancel: state.cancel, now: state.now, rmImg: state.rmImg, copy: state.copy, savedAt: lastSaved});
     } while(again);
     dirty = false; saveMsg = window.__liveMsg || "저장됨 ✓"; window.__liveMsg = "";
   } catch(e){ saveMsg = "저장 실패 ("+((e && e.code)||"오류")+") — 잠시 뒤 다시 시도해 주세요"; }
@@ -798,7 +825,7 @@ function adopt(d0){
   // 저장소가 돌려주는 값은 수정할 수 없는(잠긴) 객체일 수 있어서, 반드시 복사본으로 바꿔서 쓴다.
   // (복사하지 않으면 수정이 조용히 무시되어 '이전 글로 덮어씌워지는' 것처럼 보인다)
   let d = {}; try { d = JSON.parse(JSON.stringify(d0 || {})); } catch(e){ d = {}; }
-  state.texts = (d && d.texts) || {}; state.approve = (d && d.approve) || {}; state.order = (d && d.order) || {}; state.move = (d && d.move) || {}; state.newPosts = (d && d.newPosts) || {}; state.photos = (d && d.photos) || {}; state.picks = (d && d.picks) || {}; state.comments = (d && d.comments) || {}; state.videos = (d && d.videos) || {}; state.refresh = (d && d.refresh) || {}; state.cancel = (d && d.cancel) || {}; state.now = (d && d.now) || {}; state.rmImg = (d && d.rmImg) || {};
+  state.texts = (d && d.texts) || {}; state.approve = (d && d.approve) || {}; state.order = (d && d.order) || {}; state.move = (d && d.move) || {}; state.newPosts = (d && d.newPosts) || {}; state.photos = (d && d.photos) || {}; state.picks = (d && d.picks) || {}; state.comments = (d && d.comments) || {}; state.videos = (d && d.videos) || {}; state.refresh = (d && d.refresh) || {}; state.cancel = (d && d.cancel) || {}; state.now = (d && d.now) || {}; state.rmImg = (d && d.rmImg) || {}; state.copy = (d && d.copy) || {};
   Object.keys(state.videos).forEach(id => { const p = byId(id); if(!p || (p.status!=="draft" && p.status!=="approved") || !state.videos[id]) delete state.videos[id]; });
   Object.keys(state.photos).forEach(id => { if(!byId(id) || !Array.isArray(state.photos[id]) || !state.photos[id].length) delete state.photos[id]; else state.photos[id].forEach(ph => loadPhoto(ph.id)); });
   Object.keys(state.newPosts).forEach(id => { if(DATA.posts.some(p => p.id===id)) delete state.newPosts[id]; });   // 이미 대기열에 반영된 글
@@ -975,9 +1002,23 @@ function cardEl(p){
       const row = el("div","btns");
       if(state.now[p.id]) row.appendChild(el("span","tag","올리는 중…"));
       else {
-        row.appendChild(btn("🚀 지금 올리기","pri",() => { if(confirm("지금 바로 Threads에 올릴까요?")){ state.now[p.id] = true; persist(); render(); } }, !!p.problem));
+        row.appendChild(btn("🚀 지금 올리기","pri",() => { if(confirm("지금 바로 "+(isIg(p.type) ? "Instagram" : "Threads")+"에 올릴까요?")){ state.now[p.id] = true; persist(); render(); } }, !!p.problem));
         row.appendChild(btn("승인 취소(초안으로)","warn",() => { if(confirm("승인을 취소하고 초안으로 돌릴까요?")){ state.cancel[p.id] = true; persist(); render(); } }));
       }
+      c.appendChild(row);
+    }
+    if(ref && !p.isNew){
+      const toIg = !isIg(p.type), target = toIg ? (p.type==="coupang" ? "igcoupang" : "iglife") : (p.type==="igcoupang" ? "coupang" : "life");
+      const have = DATA.posts.filter(x => x.copied_from===p.id && x.type===target).length;
+      const sending = Object.values(state.copy).some(x => x.src===p.id && x.type===target);
+      const row = el("div","btns");
+      const label = (toIg ? "📷 인스타로 보내기" : "🧵 쓰레드로 보내기")+" (임시저장)"+(have ? " · 이미 보냄" : "");
+      const tb = btn(sending ? "보내는 중…" : label, "", () => {
+        if(have && !confirm("이미 보낸 글이 있어요. 하나 더 만들까요?")) return;
+        state.copy["board-"+Date.now().toString(36)+Math.random().toString(36).slice(2,5)] = {src:p.id, type:target}; persist(); render();
+      }, sending);
+      row.appendChild(tb);
+      row.appendChild(el("span","count", toIg ? "본문·사진·영상을 인스타 "+(p.type==="coupang" ? "쿠팡" : "일상")+"글 임시저장으로 복사해요" : "본문·사진·영상을 쓰레드 "+(p.type==="igcoupang" ? "쿠팡" : "일상")+"글 임시저장으로 복사해요"));
       c.appendChild(row);
     }
     return c;
@@ -1198,7 +1239,7 @@ function renderCov(){
   const box = $("#cov"); box.textContent = "";
   TYPES4.forEach(t => {
     const c = DATA.coverage[t];
-    const d = el("div");
+    const d = el("div", isIg(t) ? "g-ig" : "g-th");
     d.appendChild(el("div","sub",c.label+" 예약"));
     const low = c.count===0 || c.days < 3;
     d.appendChild(el("div","big "+(low?"low":"good"), c.count+"개"));
@@ -1212,7 +1253,7 @@ function renderCov(){
 function renderTT(){
   const box = $("#tt"); box.textContent = "";
   const proj = projection(), eff = effDates();
-  const hd = el("div","hd"); hd.appendChild(el("div","","날짜")); ["쓰레드 일상·아침","쓰레드 쿠팡·저녁","인스타 일상·낮","인스타 쿠팡·밤"].forEach(h => hd.appendChild(el("div","",h)));
+  const hd = el("div","hd"); hd.appendChild(el("div","","날짜")); ["쓰레드 일상·아침","쓰레드 쿠팡·저녁","인스타 일상·낮","인스타 쿠팡·밤"].forEach((h,i) => hd.appendChild(el("div", i<2 ? "g-th" : "g-ig", h)));
   box.appendChild(hd);
   const goCard = (pid) => { const p = byId(pid); if(!p) return; setTab(p.type); sub[p.type] = "write"; if(p.status==="posted") selPosted = pid; else openIds.add(pid); render(); const c = document.getElementById("card-"+pid); if(c) c.scrollIntoView({behavior:"smooth", block:"center"}); };
   DATA.timetable.forEach(r => {
@@ -1227,7 +1268,7 @@ function renderTT(){
       const dp = draftId ? byId(draftId) : null;
       const flagged = dp && state.approve[dp.id];
       const kind = placed ? placed.status : dp ? (flagged ? "flag" : "projected") : r.cells[t].kind;
-      const d = el("div","cell c-"+(kind==="empty"||kind==="off"? r.cells[t].kind : kind)+((placed||dp)?" has":""));
+      const d = el("div",(isIg(t) ? "g-ig " : "g-th ")+"cell c-"+(kind==="empty"||kind==="off"? r.cells[t].kind : kind)+((placed||dp)?" has":""));
       const post = placed || dp;
       if(post){
         const first = firstImg(post);
@@ -1470,7 +1511,7 @@ function renderTabs(){
   const box = $("#tabs"); box.textContent = "";
   const drafts = (t) => allPosts().filter(p => p.type===t && p.status==="draft").length;
   [["coupang","A 쓰레드 쿠파스","coupang"],["life","B 쓰레드 일상글","life"],["igcoupang","C 인스타 쿠파스","igcoupang"],["iglife","D 인스타 일상글","iglife"],["plan","총괄 시간표",null],["stats","📊 성과",null]].forEach(([k,label,t]) => {
-    const b = el("button","tab",label); b.type = "button"; b.setAttribute("role","tab"); b.setAttribute("aria-selected", String(tab===k));
+    const b = el("button","tab "+(isIg(k) ? "gig" : (k==="coupang"||k==="life") ? "gth" : "")+(k==="igcoupang" ? " first" : ""),label); b.type = "button"; b.setAttribute("role","tab"); b.setAttribute("aria-selected", String(tab===k));
     if(t && drafts(t)) b.appendChild(el("span","n","초안 "+drafts(t)));
     b.onclick = () => { setTab(k); window.scrollTo({top:0}); };
     box.appendChild(b);
@@ -1498,7 +1539,7 @@ function render(){
 }
 window.__liveAfter = async function(d){
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  ["texts","comments","videos","move","newPosts","photos","refresh","cancel","now","rmImg","approve","order"].forEach(k => { Object.keys(d[k]||{}).forEach(id => { if(same(state[k][id], d[k][id]) || (k==="approve" && state.approve[id]===d.approve[id])) delete state[k][id]; }); });
+  ["texts","comments","videos","move","newPosts","photos","refresh","cancel","now","rmImg","copy","approve","order"].forEach(k => { Object.keys(d[k]||{}).forEach(id => { if(same(state[k][id], d[k][id]) || (k==="approve" && state.approve[id]===d.approve[id])) delete state[k][id]; }); });
   DATA = await window.__liveLoadData(); loaded = true; render();
 };
 $("#meta").textContent = "저장소에서 불러오는 중…";
